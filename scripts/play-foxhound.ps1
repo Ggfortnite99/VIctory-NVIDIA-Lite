@@ -60,23 +60,32 @@ if ($menu['VICTORY_MENU_FPS'] -match '^\d+$' -and [int]$menu['VICTORY_MENU_FPS']
 $settings = @{
     # Submission and copy machinery
     VICTORY_THIN = '1'; VICTORY_JOIN_PARTS = '8'; VICTORY_RELAY = '2'; VICTORY_RELAY_COPY = '1'; VICTORY_WIDE_BACK = '1'
-    VICTORY_CARD_REHASH_RUNS = '1'; VICTORY_JOIN_COPIES = '1'; VICTORY_CARD_STEPS = '2'; VICTORY_CARD_AWAKE = '1'
+    # Two steps on the card saturate it (85 % busy, 100.3 ms/frame); one does the same work with
+    # headroom (81.8 ms/frame, measured 2026-11-28).
+    VICTORY_CARD_REHASH_RUNS = '1'; VICTORY_JOIN_COPIES = '1'; VICTORY_CARD_STEPS = '1'; VICTORY_CARD_AWAKE = '1'
     VICTORY_CARD_BUFFERS_MIN_KB = '64'; VICTORY_INDIRECT_WINDOW = '1'; VICTORY_INDIRECT_BATCH = '2'
     VICTORY_UPLOAD_AHEAD = '1'; VICTORY_SHOW_AFTER = '1'; VICTORY_MAP_THREADS = '1'
     # Shader writes into big write-combined copies stay on the card (-5 ms a frame)
-    VICTORY_WC_NO_BACK = '1'; VICTORY_WC_NO_BACK_MIN_KB = '1024'
+    VICTORY_WC_NO_BACK = '0'; VICTORY_WC_NO_BACK_MIN_KB = '1024'
     # The title's page-mapping copies kept without Windows views (no cutscene freezes at scene cuts)
     VICTORY_SOFT_VIEWS = 'copies'
     # Textures: pool with no blocks made ahead, 16 ms a pass, no catch-up, levels not on demand (sharp)
-    VICTORY_TEXTURE_POOL = '1'; VICTORY_RIPE_BLOCKS = '0'; VICTORY_TEXTURE_NO_WAIT = '1'; VICTORY_TEXTURE_CATCHUP = '0'
+    VICTORY_TEXTURE_POOL = '1'; VICTORY_RIPE_BLOCKS = '0'; VICTORY_TEXTURE_NO_WAIT = '0'; VICTORY_TEXTURE_CATCHUP = '0'
     VICTORY_TEXTURE_STAGE_MS = '16'; VICTORY_LEVELS_ON_DEMAND = '0'
+    # NOT VICTORY_CARD_ROOM_FOR_TARGETS_SETTLE_MS: keeping the targets' ~2 GB reserve for the whole
+    # session starved the texture queue on an 8 GB card (5,142 slots due, the oldest 126 frames old;
+    # the map and paint turned up stale, 2026-11-28). The 20 s default settles it once the world's
+    # targets are made, and VICTORY_TEXTURE_ROOM_PERCENT=80 still leaves frame generation its room.
     VICTORY_PRELUDE_UPLOADS = '1'; VICTORY_SHOW_NEW_LATER = '1'; VICTORY_POOL_SMALL = '0'; VICTORY_TABLED_REREAD = '1'
     VICTORY_QUEUE_HOST_TEXTURES = '0'
     # Descriptor heaps' records
     VICTORY_HEAP_SYNC_FIRST = '1'; VICTORY_SYNC_IN_PLACE = '1'; VICTORY_SPANS_QUICK = '1'; VICTORY_SYNC_FINE = '1'
     VICTORY_HEAP_SYNC_AT_SUBMIT = '1'
-    # Light without the title's ray tracing: an estimate of indirect light and of reflections
-    VICTORY_AMBIENT = '0.8'; VICTORY_AMBIENT_AIR = '1.5'; VICTORY_AMBIENT_SPECULAR = '1'
+    # Light without the title's ray tracing: an estimate of indirect light. The reflection estimate
+    # (VICTORY_AMBIENT_SPECULAR) is left off: it cost about 15 ms a frame of the card's time and 6 to
+    # 8 % of its use (86-89 % busy with it, 80-81 % without; 96.5 -> 81.1 ms/frame at ~3.9k draws),
+    # and it paints the estimate's colour into reflections (2026-11-28).
+    VICTORY_AMBIENT = '0.8'; VICTORY_AMBIENT_AIR = '1.5'
     # Pixel programs keep the console's early depth test
     VICTORY_EARLY_DEPTH = '1'
     # Left out: the decal heap's defragmentation (5.6 ms of GPU a frame) and the heat-haze pass (smeared blocks)
@@ -140,6 +149,24 @@ $paths = 'VICTORY_CONFIG', 'VICTORY_GAME_DIR', 'VICTORY_CACHE_DIR', 'VICTORY_DAT
 Get-ChildItem Env:VICTORY_* -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin $paths } | ForEach-Object { Remove-Item "Env:$($_.Name)" }
 foreach ($k in $settings.Keys) { Set-Item "Env:$k" $settings[$k] }
 
+# Every save the title writes is copied aside as it changes, so a crash or a bad load never costs
+# progress (`keep-saves.ps1 -Restore latest` puts the newest one back).
+$keeper = $null
+$keepSaves = Join-Path $PSScriptRoot 'keep-saves.ps1'
+if (Test-Path -LiteralPath $keepSaves) {
+    $keeper = Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -PassThru -ArgumentList @(
+        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$keepSaves`"", '-ExitWithoutGame')
+}
+# The title's own window comes up maximized, with its frame and the taskbar under it (`fullscreen.ps1`
+# waits for the window, then makes it borderless full screen on its monitor). `VICTORY_WINDOWED=1`
+# keeps the window as the title made it.
+if ($env:VICTORY_WINDOWED -ne '1') {
+    $full = Join-Path $PSScriptRoot 'fullscreen.ps1'
+    if (Test-Path -LiteralPath $full) {
+        Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @(
+            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$full`"") | Out-Null
+    }
+}
 $logs = Join-Path $env:LOCALAPPDATA 'victory\logs'; New-Item -ItemType Directory -Force $logs | Out-Null
 $log = Join-Path $logs ('foxhound-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date))
 $writer = [IO.StreamWriter]::new($log, $false, [Text.UTF8Encoding]::new($false)); $writer.AutoFlush = $true
@@ -147,4 +174,4 @@ $writer.WriteLine("# console=$console build=$Build switches: " + (($settings.Get
 Write-Host "Log: $log"
 Push-Location $repo   # victory.toml is read from here
 try { & $victory run $Exe --console $console --execute 2>&1 | ForEach-Object { $line = "$_"; $writer.WriteLine($line); $line } }
-finally { Pop-Location; $writer.Dispose() }
+finally { Pop-Location; $writer.Dispose(); if ($keeper -and -not $keeper.HasExited) { Stop-Process -Id $keeper.Id -Force -ErrorAction SilentlyContinue } }

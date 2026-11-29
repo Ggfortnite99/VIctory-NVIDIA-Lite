@@ -12,6 +12,11 @@
 //! bake) are there at once as before; past the budget a draw or dispatch
 //! whose pipeline is not ready is dropped, as an untranslated one is.
 //!
+//! A compute dispatch can instead wait for the worker making its pipeline
+//! (`VICTORY_PIPELINE_COMPUTE_WAIT=1`, up to 10 s), since a dropped dispatch
+//! never runs again; off by default because that wait stalls the title's
+//! recording thread.
+//!
 //! The default budget is half a second per title frame. A pass the title
 //! runs only once and whose pipeline takes longer is lost. Passes over the
 //! screen (no vertex input, no depth) have workers and a longer budget of
@@ -243,6 +248,45 @@ fn wait_budget() -> Duration {
     })
 }
 
+/// Whether a dispatch waits for its compute pipeline, past the frame's
+/// budget ([`wait_budget`]); a draw still waits within the budget and is
+/// dropped while its pipeline is not there. `VICTORY_PIPELINE_COMPUTE_WAIT=1`
+/// opts in. Off by default: a dispatch is not drawn again next frame, but a
+/// long wait stalls the title's own thread. (The VIwin fork makes this wait
+/// unconditional, and makes the pipeline on the asking thread; that thread is
+/// recording when it asks, so here the worker keeps making it.)
+fn compute_waits() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_PIPELINE_COMPUTE_WAIT").is_some_and(|v| v == "1"))
+}
+
+/// The most a dispatch waits for its compute pipeline with [`compute_waits`]
+/// (`VICTORY_PIPELINE_COMPUTE_WAIT_MS`, 10 s; below the title's 30 s watchdog).
+fn compute_budget() -> Duration {
+    static BUDGET: OnceLock<Duration> = OnceLock::new();
+    *BUDGET.get_or_init(|| {
+        let millis = std::env::var("VICTORY_PIPELINE_COMPUTE_WAIT_MS")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(10_000);
+        Duration::from_millis(millis)
+    })
+}
+
+/// Waits for `p` to be made by a worker, whatever the frame's budget.
+fn wait_made(p: &Pending, budget: Duration) {
+    let started = Instant::now();
+    let (lock, done) = &DONE;
+    let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
+    while p.made.get().is_none() {
+        let rest = budget.saturating_sub(started.elapsed());
+        if rest.is_zero() {
+            break;
+        }
+        held = done.wait_timeout(held, rest).unwrap_or_else(|e| e.into_inner()).0;
+    }
+}
+
 /// As [`wait_budget`], for passes over the screen (`VICTORY_SCREEN_WAIT_MS`,
 /// 10 s; 0: like the others). Below the title's 30 s watchdog.
 fn screen_budget() -> Duration {
@@ -289,7 +333,15 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
     }
     if p.made.get().is_none() {
         start(p, REQUESTED);
-        wait(p, crate::frame::current());
+        if p.graphics.is_none() && compute_waits() {
+            // A dispatch is not drawn again next frame: wait for its pipeline
+            // past the budget, unlike a draw. The worker keeps making it; a
+            // pipeline made on this recording thread refused its first frame
+            // ("a host state prelude did not record", 0x80070057).
+            wait_made(p, compute_budget());
+        } else {
+            wait(p, crate::frame::current());
+        }
     }
     p.made.get()?.as_ref()
 }
