@@ -1,0 +1,47 @@
+=== A1  (2026-12-01 21:34)  samples=50  wall=341s
+  ms/frame  p10=87.9  median=104.6  p75=118.7  p90=137.4  max=152.9
+  draws     median=7,124  p90=9,269
+  ms per 1000 draws  median=15.4
+  intervals >=150 ms: 1 of 50 (2.0 %)
+  implied rendered fps at median: 9.6  (with frame gen 2x: 19.1 shown)
+
+=== A2  (2026-12-01 21:39)  samples=33  wall=256s
+  ms/frame  p10=85.0  median=95.5  p75=113.0  p90=144.2  max=1,335.0
+  draws     median=7,796  p90=8,989
+  ms per 1000 draws  median=12.7
+  intervals >=150 ms: 3 of 33 (9.1 %)
+  implied rendered fps at median: 10.5  (with frame gen 2x: 20.9 shown)
+
+=== A3  (2026-12-01 21:45)  samples=50  wall=356s
+  ms/frame  p10=102.0  median=133.2  p75=161.4  p90=257.4  max=405.8
+  draws     median=8,573  p90=11,036
+  ms per 1000 draws  median=15.8
+  intervals >=150 ms: 17 of 50 (34.0 %)
+  implied rendered fps at median: 7.5  (with frame gen 2x: 15.0 shown)
+
+=== B1  (2026-12-01 22:01)  samples=7  wall=132s
+  ms/frame  p10=95.3  median=150.4  p75=203.8  p90=8,416.4  max=8,416.4
+  draws     median=7,556  p90=14,167
+  ms per 1000 draws  median=18.5
+  intervals >=150 ms: 4 of 7 (57.1 %)
+  implied rendered fps at median: 6.6  (with frame gen 2x: 13.3 shown)
+  pipelines  first binds=3009  library saves=0 (0 MB written)
+
+=== B2  (2026-12-01 22:01)  samples=0  wall=7s
+  no gameplay intervals: the title did not get in-game within the timeout
+
+=== B3  (2026-12-01 22:01)  samples=0  wall=7s
+  no gameplay intervals: the title did not get in-game within the timeout
+
+=== probe1  (2026-12-01 22:04)  samples=0  wall=9s
+  no gameplay intervals: the title did not get in-game within the timeout
+
+=== C1  (2026-12-01 22:15)  samples=0  wall=185s
+  no gameplay intervals: the title did not get in-game within the timeout
+
+=== C2  (2026-12-01 22:22)  samples=0  wall=404s
+  no gameplay intervals: the title did not get in-game within the timeout
+
+=== C3  (2026-12-01 22:28)  samples=0  wall=404s
+  no gameplay intervals: the title did not get in-game within the timeout
+

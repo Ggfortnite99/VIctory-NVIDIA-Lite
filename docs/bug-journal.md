@@ -17,3 +17,41 @@
 - **19:15–20:30, commit-gate starvation & synchronous bake uploads.** Lowered commit reserves (`has_upload_reserve`: 256 MiB bake / 512 MiB non-bake; `has_growth_reserve`: 256 MiB bake / 1024 MiB speculative bindless; pressure entry 3 GiB RAM / 4 GiB commit, recovery 5 GiB / 6 GiB), scoped 64 MiB staging-block growth gating in `pool.rs` (`REST = 2500 ms`) to speculative bindless only, expanded bake detection (`BAKE_GEOMETRY_SHADERS`, `ahead::drain`, `BAKE_PAGE_WRITTEN`), and routed one-shot ped/decoration bake uploads through a dedicated synchronous host list (`BAKE_UPLOAD` / `execute_sync_internal`) with post-upload descriptor publication (`prepare_bake_slot` / `publish_uploaded_slot`). GPU suite: 335 passed, 34 ignored.
 - **20:50–21:10, alias-flood experiment reverted & clean release built.** Propagating aliased view maps/unmaps into `REMAPPED` and widening bake lookahead caused 2–4 GiB bake-pass truncations on frames 1368–1369 (`cap_alias_fix_rel`, median 70.5 ms in diagnostics capture, face-mask/shorts regression) and was reverted. Rebuilt clean release binary `target/release/victory.exe` without the alias flood (SHA-256 `38e99f1b1d6bafda2ff8de74d6566af06bc7e8cab70594d841af01752e501d73`); installation into `Downloads/leonida/victory-3d-rtx-pareto-residency.exe` deferred while user-launched PID 13544 holds the file open.
 - **21:30–22:28, transmission prefilter Wave32 recovery, texture-starvation & scene-blinking fixes.** Diagnosed four linked regressions on RTX 5090 (32 GiB RAM): (1) `alphaResolve:CS_AlphTransmissionPrefilterMip_610a2fad` (`2da4beb386509b77`) was dropped under Wave32 `without_early_outs` because `resource::Tracer::descriptor()` and `live()` omitted per-instruction `lanes.guards[b][i]` when pruning dead join edges, leaving transmission buffer `0x17dff443d70` zeroed and causing `ptfx_PS_Transmission_aba1527f` (dual-source blend) and transmissive eye/alpha shaders to output black squares / corrupted blending; fixed in `crates/victory-shader/src/resource.rs` (`VICTORY_WAVE_WIDE` intentionally kept off due to known loop-widening TDR risk). (2) Completed submissions kept `Detached._state` dynamic descriptor slots pinned across `bury_lag()` (`16` submissions) in `host.rs` (`relay_land`, `settle`), exhausting NVIDIA's 262k dynamic slot pool and dropping draws; added `Detached::release_tables()` right on GPU completion plus a `settle_for_fence()` retry in `draw.rs`, and defaulted `VICTORY_INDIRECT_REST=0` in `indirect.rs` so one oversized indirect record does not zero out subsequent draws. (3) Split residency throttling into mild pressure vs. `critical_commit()` (`< 1536 MiB` commit or upload refusal) across `residency.rs`, `texture/ahead.rs`, and `pool.rs` so `VICTORY_UPLOAD_AHEAD`, `64 MiB/frame` prefetch, and one spare staging block stay active under mild 32 GiB pressure instead of stalling tens of thousands of textures on `neutral()`; fixed `descriptor/host.rs` (`prepare_bake_slot`, `publish_uploaded_slot`) and `draw.rs` (`flush_for_bake`) so pending bake slots are never prematurely overwritten with `neutral()` or silently dropped on defer/unmapped pages, and removed false `address=0x0` unordered-SRV warning spam. (4) Scoped `VICTORY_AMBIENT_AIR=1.5` to `pareto-residency` in `Downloads/leonida/Play-VIctory.cmd` to clear milky indoor ambient haze. Verification: `victory-shader` lib suite 281 passed, 0 failed, 4 ignored (including new `a_guarded_access_excludes_dead_lane_edges_at_a_join`); targeted `victory-gpu` suite 20 passed, 0 failed; RTX 5090 `translate --jobs 1 --validate --pipelines` on 154 VFX/particle/eye shaders emitted & validated 43/43 graphics + 96/111 compute pipelines (recovering `CS_AlphTransmissionPrefilterMip`, 0 regressions). Deployed release binary to `Downloads/leonida/victory-3d-rtx-pareto-residency.exe`, SHA-256 `37a410b13fcd5ef4cecfe2c27761b7132af64b00019a07c9256529b96892d7da`.
+
+## 2026-12-01, Pacific time (lite fork, `perf/list-refresh` at `c7150278`)
+
+- **21:29-21:45, three-run A/B at one save (`scripts\measure.ps1`, 50 gameplay intervals each, draws >= 3,000).**
+  A1 lite as shipped, A2 the same with `VICTORY_CARD_STEPS=2` and `VICTORY_TEXTURE_NO_WAIT=1`, A3 A1 again to
+  measure drift. A1 median 104.6 ms at 7,124 draws (15.4 ms per 1,000 draws, p90 137.4, 1 interval over 150 ms);
+  A2 median 95.5 ms at 7,796 draws (**12.7 ms per 1,000 draws**, p90 144.2); A3 median 133.2 ms at 8,573 draws
+  (15.8 ms per 1,000 draws, p90 257.4, 17 over 150 ms). A3 is the same switches as A1 and lands within 3 % of it
+  per draw, so the 18 % A2 wins is the switch pair and not drift. A2 was stopped by hand at 33 samples; its one
+  1,335 ms interval is the frame at which DLSS Frame Generation switched on (`dlfgPresent` logged in the same
+  millisecond), not a texture or copy stall. A3's higher medians are a heavier camera, not a regression: per draw
+  it matches A1.
+- **Correction to the 11/30 handoff.** The 70.7 ms / 14 fps frame that was read as "the plain preset beats the
+  tuned profile" is `nvidia\` — `play-20261202-025907-8656.log` — with `VICTORY_MENU_S_RES=540`,
+  `VICTORY_AMBIENT_SPECULAR=1`, `CARD_STEPS=2`, `TEXTURE_NO_WAIT=1` and `framegen=false` on the Streamline load
+  line. It is not a lite measurement and not a frame-generation result. `HANDOFF.md` sections 5 and 6 corrected.
+- **22:00, where the frame goes at a matched scene (A1, 5 s windows).** Preparing 72-105 ms, of which copies
+  26-50 ms / 27.6 MB in **6,610 ranges** and the refreshes 21.3 ms in 50 flushes of 5,454 spans; waiting for
+  flights 22.3 ms; copy-back 17-32 ms; GPU 6-48 ms. Median ms tracks `preparing`, not the card: the card is 15-25 ms
+  on most windows. Copies and flight waits are the two lines worth code, and both move with `CARD_STEPS`.
+- **22:05, pipelines are 19.7 s of frame time.** `slow-pipelines.txt` holds 7,652 host pipelines the driver
+  compiled inside a frame, mean 2.6 ms, worst 39 ms, 3,594 over 2 ms. `victory warm` makes them ahead of a run in
+  child processes at idle priority, and nothing was calling it: `warm-done.txt` held 2,799 entries under the
+  previous translator fingerprint, and the current binary's fingerprint (`90c9a5bdeaad52a4`) had **0** made.
+  Added `scripts\warm-cache.ps1` and hooked it into `play-foxhound.ps1` to run hidden when the title stops, so
+  the pipelines a run meets for the first time are made before the next one asks for them. `-NoWarmCache` opts
+  out; `-Warm`/`-All` fill by hand.
+- **22:10, memory pressure is a treadmill, not a spike.** `residency::trim_working_set_if_low_phys` empties the
+  process working set whenever available physical RAM is under 15 % of 16 GiB (2.4 GiB). In A1 it fired every
+  ~5.3 s for the whole run, freeing 85-140 MB each time (`before_avail_phys_mib=1888 after=2027`, and four more
+  like it), which the title immediately consumes again. Every trim turns the game's cold pages into page faults
+  it pays back later. The trigger sits well above the point where WDDM actually evicts, so the threshold is the
+  thing to test, not the existence of the trim.
+- **22:15, textures are already uploaded ahead; the residual is the title's own streaming.**
+  `texture/ahead.rs` served 65,000 textures / 2,644 MB at 4.8 ms median from the asking until the copy had run
+  (longest 91 ms), with 1,383 turned down and 805 waits of lists. The queue is capped at 32 MB in flight when
+  `limited_host_ram()` (<= 32 GiB) rather than 96 MB. The 1,289 due slots with the oldest written 25 frames ago
+  are the title's own pages not yet mapped, which no layer-side prefetch can front-run.

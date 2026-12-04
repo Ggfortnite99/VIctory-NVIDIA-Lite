@@ -34,6 +34,10 @@ param(
     # Frames begin every 1/Fps s whatever the title asks (it asks 1/30). 1000, the default: no cap, a frame
     # begins as soon as the last is done. 30: the title's own rate.
     [ValidateRange(1, 1000)][int]$Fps = 1000,
+    # When the title stops, make the host pipelines it met for the first time, hidden and at idle priority, so
+    # the next start does not compile them inside a frame (`warm-cache.ps1`). -NoWarmCache: leave the cache as
+    # it is.
+    [switch]$NoWarmCache,
     [hashtable]$More = @{}
 )
 $repo = Split-Path $PSScriptRoot -Parent
@@ -175,3 +179,13 @@ Write-Host "Log: $log"
 Push-Location $repo   # victory.toml is read from here
 try { & $victory run $Exe --console $console --execute 2>&1 | ForEach-Object { $line = "$_"; $writer.WriteLine($line); $line } }
 finally { Pop-Location; $writer.Dispose(); if ($keeper -and -not $keeper.HasExited) { Stop-Process -Id $keeper.Id -Force -ErrorAction SilentlyContinue } }
+# The pipelines this run met for the first time are made now, hidden and at idle priority: the next start finds
+# them made instead of compiling them inside the frame that first binds them (`warm-cache.ps1`). It skips what is
+# already made, so it costs seconds after the first time.
+if (-not $NoWarmCache) {
+    $warm = Join-Path $PSScriptRoot 'warm-cache.ps1'
+    if (Test-Path -LiteralPath $warm) {
+        Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @(
+            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$warm`"", '-Build', $Build, '-Quiet') | Out-Null
+    }
+}
